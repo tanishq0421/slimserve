@@ -93,7 +93,7 @@ class VLLMEngine(InferenceEngine):
         self._llm = LLM(**llm_kwargs)
 
     def _format(self, request: GenerationRequest) -> str:
-        messages = [{"role": "user", "content": request.prompt}]
+        messages = request.chat()
         return self._tokenizer.apply_chat_template(
             messages,
             tools=list(request.tools) or None,

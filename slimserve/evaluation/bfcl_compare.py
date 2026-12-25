@@ -6,6 +6,7 @@ misses, which says far more than the gap between two averages.
 """
 from __future__ import annotations
 
+import random
 from math import comb
 
 GROUPS = {
@@ -49,3 +50,28 @@ def paired(a: list[dict], b: list[dict], group: str, metric: str) -> dict:
     tail = sum(comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2 ** n
     return {"n": len(right_a), "only_a": only_a, "only_b": only_b,
             "p": round(min(1.0, 2 * tail), 4)}
+
+
+def clustered_diff(a: list[dict], b: list[dict], draws: int = 5000) -> dict:
+    """Success rate of ``b`` minus ``a`` with a 95% interval, resampling whole conversations.
+
+    Turns of one conversation share its app and history, so treating them as independent
+    questions would make the interval look tighter than it is.
+    """
+    ok_a = {(r["id"], r["turn"]): r["ok"] for r in a}
+    ok_b = {(r["id"], r["turn"]): r["ok"] for r in b}
+    if ok_a.keys() != ok_b.keys():
+        raise ValueError("the two runs played different turns")
+    clusters: dict[str, list[int]] = {}
+    for key, ok in ok_a.items():
+        clusters.setdefault(key[0], []).append(ok_b[key] - ok)
+    sums = [(sum(d), len(d)) for d in clusters.values()]
+
+    def rate(picked):
+        return sum(s for s, _ in picked) / sum(n for _, n in picked)
+
+    rng = random.Random(0)
+    means = sorted(rate(rng.choices(sums, k=len(sums))) for _ in range(draws))
+    return {"diff": round(rate(sums), 4),
+            "low": round(means[int(draws * 0.025)], 4),
+            "high": round(means[int(draws * 0.975)], 4)}

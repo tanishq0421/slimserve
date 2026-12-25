@@ -67,7 +67,7 @@ class MiniEngine(InferenceEngine):
                                  m.head_dim, self._device, self._dtype)
 
     def _format(self, request: GenerationRequest) -> str:
-        messages = [{"role": "user", "content": request.prompt}]
+        messages = request.chat()
         return self._tokenizer.apply_chat_template(
             messages, tools=list(request.tools) or None,
             add_generation_prompt=True, tokenize=False)

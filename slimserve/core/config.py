@@ -26,6 +26,10 @@ class GenerationRequest:
     tools: tuple[dict, ...] = ()          # tool schemas available to the model
     max_tokens: int = 256
     temperature: float = 0.0
+    messages: tuple[dict, ...] = ()       # full chat history; replaces ``prompt`` when set
+
+    def chat(self) -> list[dict]:
+        return list(self.messages) or [{"role": "user", "content": self.prompt}]
 
 
 @dataclass(frozen=True)

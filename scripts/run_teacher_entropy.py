@@ -3,18 +3,25 @@
     python -m scripts.run_teacher_entropy --num 300
 
 Loads the teacher in 4-bit exactly as the logit-KD build did, so this measures the
-same soft labels the student was trained on. Writes results/teacher_entropy.csv;
-per-token rows go to data/ (gitignored).
+same soft labels the student was trained on. Writes results/teacher_entropy.csv.
+
+Each scored example is saved to data/teacher_entropy.jsonl (gitignored) right away, so
+a killed run picks up where it stopped.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 from slimserve.data.xlam import call_examples
 from slimserve.evaluation.parse import xlam_tools_to_openai
-from slimserve.evaluation.teacher_entropy import score_example, summarize
+from slimserve.evaluation.teacher_entropy import (
+    load_checkpoint,
+    score_example,
+    summarize,
+)
 
 
 def _write_csv(path: str, rows: list[dict]) -> None:
@@ -30,6 +37,7 @@ def main() -> None:
     p.add_argument("--teacher-model", default="Qwen/Qwen2.5-7B-Instruct")
     p.add_argument("--num", type=int, default=300, help="examples of each kind")
     p.add_argument("--out", default="results/teacher_entropy.csv")
+    p.add_argument("--checkpoint", default="data/teacher_entropy.jsonl")
     args = p.parse_args()
 
     import torch
@@ -46,23 +54,29 @@ def main() -> None:
         args.teacher_model, quantization_config=quant,
         torch_dtype=torch.float16, device_map={"": 0}).eval()
 
-    summary: list[dict] = []
-    raw: list[dict] = []
-    for kind, parallel in (("single", False), ("parallel", True)):
-        scored: list[list[dict]] = []
-        for i, (query, tools, answers) in enumerate(call_examples(args.num, parallel)):
-            tokens = score_example(model, tokenizer, query,
-                                   xlam_tools_to_openai(tools), answers)
-            if tokens is None:
-                continue
-            scored.append(tokens)
-            raw += [{"kind": kind, "example": i, "position": j, **t}
-                    for j, t in enumerate(tokens)]
-            if (i + 1) % 50 == 0:
-                print(f"  {kind}: {i + 1}/{args.num}", flush=True)
-        summary += [{"kind": kind, **row} for row in summarize(scored)]
+    Path(args.checkpoint).parent.mkdir(parents=True, exist_ok=True)
+    done = load_checkpoint(args.checkpoint, args.teacher_model)
+    print(f"resuming with {len(done)} examples already scored", flush=True)
 
-    _write_csv("data/teacher_entropy_tokens.csv", raw)
+    summary: list[dict] = []
+    with open(args.checkpoint, "a") as ckpt:
+        for kind, parallel in (("single", False), ("parallel", True)):
+            scored: list[list[dict]] = []
+            for i, (query, tools, answers) in enumerate(call_examples(args.num, parallel)):
+                tokens = done.get((kind, i))
+                if tokens is None:
+                    tokens = score_example(model, tokenizer, query,
+                                           xlam_tools_to_openai(tools), answers)
+                    if tokens is None:
+                        continue
+                    ckpt.write(json.dumps({"teacher": args.teacher_model, "kind": kind,
+                                           "example": i, "tokens": tokens}) + "\n")
+                    ckpt.flush()
+                scored.append(tokens)
+                if (i + 1) % 50 == 0:
+                    print(f"  {kind}: {i + 1}/{args.num}", flush=True)
+            summary += [{"kind": kind, **row} for row in summarize(scored)]
+
     _write_csv(args.out, summary)
     for row in summary:
         print(row)

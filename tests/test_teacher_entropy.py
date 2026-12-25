@@ -6,6 +6,7 @@ import torch
 
 from slimserve.evaluation.parse import parse_tool_calls
 from slimserve.evaluation.teacher_entropy import (
+    load_checkpoint,
     render_calls,
     summarize,
     token_roles,
@@ -50,3 +51,13 @@ def test_summarize_weights_examples_not_tokens():
     assert [r["role"] for r in rows] == ["name"]
     assert rows[0]["entropy"] == 0.5
     assert rows[0]["tokens"] == 10
+
+
+def test_checkpoint_drops_a_half_written_line_and_other_teachers(tmp_path):
+    path = tmp_path / "c.jsonl"
+    assert load_checkpoint(str(path), "7b") == {}
+    good = json.dumps({"teacher": "7b", "kind": "single", "example": 0, "tokens": [{"a": 1}]})
+    other = json.dumps({"teacher": "0.5b", "kind": "single", "example": 1, "tokens": []})
+    path.write_text(f"{good}\n{other}\n{good[:20]}")
+    assert load_checkpoint(str(path), "7b") == {("single", 0): [{"a": 1}]}
+    assert path.read_text() == f"{good}\n{other}\n"         # ready to append to

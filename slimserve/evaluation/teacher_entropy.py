@@ -94,6 +94,24 @@ def score_example(model, tokenizer, query: str, tools: list[dict], answers: list
             for i, role in enumerate(roles)]
 
 
+def load_checkpoint(path: str, teacher: str) -> dict[tuple[str, int], list[dict]]:
+    """Scored examples already on disk for ``teacher``, keyed by (kind, example).
+
+    One JSON record per line. A killed run can leave half a line at the end; it is cut
+    off here so the next append starts clean.
+    """
+    try:
+        with open(path, "rb+") as f:
+            data = f.read()
+            end = data.rfind(b"\n") + 1
+            f.truncate(end)
+    except FileNotFoundError:
+        return {}
+    records = [json.loads(line) for line in data[:end].splitlines()]
+    return {(r["kind"], r["example"]): r["tokens"] for r in records
+            if r["teacher"] == teacher}
+
+
 def summarize(examples: list[list[dict]], seed: int = 0) -> list[dict]:
     """Mean uncertainty per role, with a 95% bootstrap interval on entropy.
 

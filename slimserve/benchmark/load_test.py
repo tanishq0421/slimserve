@@ -36,22 +36,28 @@ def prompt_ids(tokenizer, query: str, tools: list[dict]) -> list[int]:
 
 
 def pack_tools(tokenizer, pool: list[dict], target_tokens: int) -> tuple[list[dict], int]:
-    """Take tools from ``pool`` until their schemas fill ``target_tokens``.
+    """Take tools from ``pool`` until their schemas fill about ``target_tokens``.
 
-    Returns the tools and the tokens they add to the prompt, never more than the
-    target and at least 90% of it. Tools that would overshoot are skipped.
+    Returns the tools and the tokens they really add to the prompt, never more than
+    the target. Tools that would overshoot are skipped; if none is small enough to
+    close the last gap, the closest fit is returned.
     """
     base = len(prompt_ids(tokenizer, "", []))
     tools: list[dict] = []
     used = 0
+    skipped = False
     for tool in pool:
         size = len(prompt_ids(tokenizer, "", tools + [tool])) - base
         if size <= target_tokens:
             tools.append(tool)
             used = size
+        else:
+            skipped = True
         if used >= 0.9 * target_tokens:
-            return tools, used
-    raise ValueError(f"tool pool too small for {target_tokens} tokens (got {used})")
+            break
+    if not tools or (used < 0.9 * target_tokens and not skipped):
+        raise ValueError(f"tool pool too small for {target_tokens} tokens (got {used})")
+    return tools, used
 
 
 async def _send(session, url: str, model: str, ids: list[int],

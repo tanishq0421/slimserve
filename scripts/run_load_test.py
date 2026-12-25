@@ -86,20 +86,23 @@ def append_row(path: Path, row: dict) -> None:
         writer.writerow(row)
 
 
-def sweep(cfg: dict, prefix_cache: bool, tokenizer, queries: list[str], pool: list[dict],
-          url: str, out: Path) -> None:
+def cell_key(cfg: dict, prefix_cache: bool, target: int, concurrency: int) -> tuple[str, ...]:
+    return (cfg["config_name"], "on" if prefix_cache else "off", str(target), str(concurrency))
+
+
+def sweep(cfg: dict, prefix_cache: bool, tokenizer, queries: list[str],
+          packed: dict[int, tuple[list[dict], int]], url: str, out: Path) -> None:
     model = cfg["model_path"]
     done = done_cells(out)
     fresh = iter(queries)                # each query is sent once per server
-    for target in SCHEMA_TOKENS:
-        tools, schema_tokens = pack_tools(tokenizer, pool, target)
+    for target, (tools, schema_tokens) in packed.items():
         warmup = [prompt_ids(tokenizer, next(fresh), tools)]
         asyncio.run(run_cell(url, model, warmup, 1, MAX_TOKENS))
         for concurrency in CONCURRENCY:
             count = max(64, 4 * concurrency)
             prompts = [prompt_ids(tokenizer, next(fresh), tools) for _ in range(count)]
-            key = (cfg["config_name"], "on" if prefix_cache else "off", target, concurrency)
-            if tuple(map(str, key)) in done:
+            key = cell_key(cfg, prefix_cache, target, concurrency)
+            if key in done:
                 continue
             timings, elapsed = asyncio.run(
                 run_cell(url, model, prompts, concurrency, MAX_TOKENS))
@@ -129,12 +132,18 @@ def main() -> None:
     tokenizer = AutoTokenizer.from_pretrained(cfg["model_path"])
     per_length = 1 + sum(max(64, 4 * c) for c in CONCURRENCY)
     queries, pool = queries_and_tools(per_length * len(SCHEMA_TOKENS))
+    # Pack before starting a server, so a bad pool fails in seconds, not minutes.
+    packed = {target: pack_tools(tokenizer, pool, target) for target in SCHEMA_TOKENS}
+    print("schema tokens:", {t: size for t, (_, size) in packed.items()}, flush=True)
 
     url = f"http://127.0.0.1:{args.port}"
     for prefix_cache in (False, True):
+        cells = {cell_key(cfg, prefix_cache, t, c) for t in SCHEMA_TOKENS for c in CONCURRENCY}
+        if cells <= done_cells(Path(args.out)):
+            continue
         log = Path("data/logs") / f"{cfg['config_name']}_cache_{prefix_cache}.log"
         with serve(server_command(cfg, prefix_cache, args.port), url, log):
-            sweep(cfg, prefix_cache, tokenizer, queries, pool, url, Path(args.out))
+            sweep(cfg, prefix_cache, tokenizer, queries, packed, url, Path(args.out))
 
 
 if __name__ == "__main__":

@@ -87,6 +87,13 @@ def test_pack_tools_skips_overshoot_and_stays_under_target():
     assert used == 99
 
 
+def test_pack_tools_returns_closest_fit_when_nothing_closes_the_gap():
+    pool = [{"description": "w " * n} for n in (80, 30, 40)]     # 80% full, all others too big
+    tools, used = pack_tools(WordTokenizer(), pool, 100)
+    assert len(tools) == 1
+    assert used == 80
+
+
 def test_pack_tools_raises_when_pool_is_too_small():
     with pytest.raises(ValueError):
         pack_tools(WordTokenizer(), [{"description": "w"}], 100)

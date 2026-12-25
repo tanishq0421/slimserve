@@ -1,0 +1,14 @@
+# Follow-up — the 1.5B student fine-tuned on single + parallel calls, served from disk.
+config_name: student_1p5b_mixed
+engine: vllm
+model_path: checkpoints/student_1p5b_mixed
+precision: fp16
+kv_cache_quant: false
+max_num_seqs: 256
+tensor_parallel_size: 1
+gpu_memory_utilization: 0.90
+max_model_len: 8192
+params_b: 1.5
+gpu_hourly_usd: 0.20
+evaluator: toolcall
+eval_samples: 200

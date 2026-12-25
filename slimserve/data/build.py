@@ -14,7 +14,7 @@ from pathlib import Path
 
 from slimserve.core.config import GenerationRequest
 from slimserve.core.interfaces import InferenceEngine
-from slimserve.data.xlam import training_examples
+from slimserve.data.xlam import call_examples, training_examples
 from slimserve.evaluation.parse import parse_tool_call, xlam_tools_to_openai
 
 
@@ -32,15 +32,23 @@ def _write(records: list[dict], out_path: str) -> int:
     return len(records)
 
 
-def build_gold(num: int, out_path: str) -> int:
-    """Targets = xLAM ground-truth tool calls (for the SFT baseline)."""
+def build_gold(num: int, out_path: str, num_parallel: int = 0) -> int:
+    """Targets = xLAM ground-truth tool calls (for the SFT baseline).
+
+    ``num`` single-call examples, plus ``num_parallel`` that need several calls. The
+    trainer shuffles, so the order here doesn't matter.
+    """
+    examples = [(query, tools, [gold]) for query, tools, gold in training_examples(num)]
+    if num_parallel:
+        examples += call_examples(num_parallel, parallel=True)
     records = [
         {
             "query": query,
             "tools": xlam_tools_to_openai(tools),
-            "target": _tool_call_text(gold["name"], gold.get("arguments", {})),
+            "target": "\n".join(_tool_call_text(a["name"], a.get("arguments", {}))
+                                for a in answers),
         }
-        for query, tools, gold in training_examples(num)
+        for query, tools, answers in examples
     ]
     return _write(records, out_path)
 

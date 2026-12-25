@@ -28,6 +28,9 @@ _FILES = {
     "simple": "BFCL_v4_simple_python.json",
     "multiple": "BFCL_v4_multiple.json",
     "parallel": "BFCL_v4_parallel.json",
+    "parallel_multiple": "BFCL_v4_parallel_multiple.json",
+    "live_parallel": "BFCL_v4_live_parallel.json",
+    "live_parallel_multiple": "BFCL_v4_live_parallel_multiple.json",
 }
 
 
@@ -55,6 +58,7 @@ class BFCLEvaluator(Evaluator):
         self.num_samples = num_samples
         self.categories = tuple(categories)
         self.max_tokens = max_tokens
+        self.items: list[dict] = []       # one row per question, filled by evaluate()
 
     def _load(self, category: str) -> list[tuple[dict, list]]:
         cases = _read_jsonl(_DATA / _FILES[category])[: self.num_samples]
@@ -63,6 +67,7 @@ class BFCLEvaluator(Evaluator):
         return [(c, answers[c["id"]]) for c in cases if c["id"] in answers]
 
     def evaluate(self, engine: InferenceEngine) -> dict[str, float]:
+        self.items = []
         total_name = total_valid = total_n = 0
         for category in self.categories:
             pairs = self._load(category)
@@ -85,14 +90,21 @@ class BFCLEvaluator(Evaluator):
                 model_output = [{c["name"]: c["arguments"]} for c in calls]
                 pred_names = sorted(c["name"] for c in calls)
                 gold_names = sorted(name for ans in gold for name in ans)
-                if pred_names == gold_names:
-                    name_ok += 1
+                name_match = pred_names == gold_names
+                name_ok += int(name_match)
+                valid = False
                 try:
                     result = ast_checker(case["function"], model_output, gold,
                                          Language.PYTHON, category, "generic")
-                    valid_ok += int(bool(result.get("valid")))
+                    valid = bool(result.get("valid"))
                 except Exception:
                     pass                                   # malformed output -> invalid
+                valid_ok += int(valid)
+                self.items.append({
+                    "category": category, "id": case["id"],
+                    "tool_ok": int(name_match), "arg_ok": int(valid),
+                    "calls": len(calls), "gold_calls": len(gold),
+                })
 
             n = len(pairs)
             total_name += name_ok

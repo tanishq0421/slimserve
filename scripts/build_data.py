@@ -3,6 +3,10 @@
     # gold SFT set (instant — just formatting the ground-truth calls):
     python -m scripts.build_data --mode gold --num 10000 --out data/sft_gold.jsonl
 
+    # same size, but half the examples need several calls (the parallel retrain):
+    python -m scripts.build_data --mode gold --num 2500 --num-parallel 2500 \
+        --out data/sft_mixed.jsonl
+
     # teacher-distillation set (runs the teacher via vLLM to generate targets):
     python -m scripts.build_data --mode teacher \
         --teacher-config configs/teacher_int4_awq.yaml \
@@ -28,6 +32,8 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--mode", choices=["gold", "teacher", "logits"], required=True)
     p.add_argument("--num", type=int, default=10000)
+    p.add_argument("--num-parallel", type=int, default=0,
+                   help="gold mode: parallel-call examples to add on top of --num")
     p.add_argument("--out", required=True)
     p.add_argument("--teacher-config", help="engine YAML (teacher mode only)")
     p.add_argument("--teacher-model", help="HF model id (logits mode only)")
@@ -42,7 +48,7 @@ def main() -> None:
     args = p.parse_args()
 
     if args.mode == "gold":
-        n = build_gold(args.num, args.out)
+        n = build_gold(args.num, args.out, num_parallel=args.num_parallel)
     elif args.mode == "logits":
         if not args.teacher_model:
             p.error("--teacher-model is required for logits mode")

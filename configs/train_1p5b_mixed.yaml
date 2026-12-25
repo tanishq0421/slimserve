@@ -1,0 +1,16 @@
+# Follow-up — QLoRA SFT of the 1.5B student on single AND parallel gold calls.
+# Same recipe and same 5,000 examples as train_1p5b_gold.yaml; only the mix differs
+# (2,500 single + 2,500 parallel), so any change comes from the data.
+trainer: qlora
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+dataset: data/sft_mixed.jsonl
+output_dir: checkpoints/student_1p5b_mixed
+lora_r: 16
+lora_alpha: 32
+epochs: 1
+lr: 2.0e-4
+load_in_4bit: true          # QLoRA: 4-bit frozen base + LoRA adapters
+max_seq_len: 2048
+batch_size: 2          # small per-step batch to fit a 16GB T4...
+grad_accum: 8          # ...but effective batch stays 16
+save_steps: 50         # periodic checkpoints -> a killed run resumes on re-run

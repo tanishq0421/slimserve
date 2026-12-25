@@ -39,3 +39,53 @@ def training_examples(num: int, split: str = "train",
         if len(out) >= start + num:
             break
     return out[start:start + num]
+
+
+def call_examples(num: int, parallel: bool,
+                  split: str = "train") -> list[tuple[str, list, list[dict]]]:
+    """(query, tools, gold_answers) from the FRONT of the dataset, single- or parallel-call.
+
+    ``training_examples`` drops every parallel row; this keeps them, so the two kinds
+    can be compared.
+    """
+    from datasets import load_dataset
+
+    ds = load_dataset(DATASET, split=split)
+    out: list[tuple[str, list, list[dict]]] = []
+    for i in range(len(ds)):
+        row = ds[i]
+        try:
+            tools = json.loads(row["tools"])
+            answers = json.loads(row["answers"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+        if not answers or (len(answers) > 1) != parallel:
+            continue
+        out.append((row["query"], tools, answers))
+        if len(out) >= num:
+            break
+    return out
+
+
+def queries_and_tools(num_queries: int,
+                      split: str = "train") -> tuple[list[str], list[dict]]:
+    """``num_queries`` distinct queries, plus every distinct tool those rows list."""
+    from datasets import load_dataset
+
+    from slimserve.evaluation.parse import xlam_tools_to_openai
+
+    ds = load_dataset(DATASET, split=split)
+    queries: dict[str, None] = {}
+    tools: dict[str, dict] = {}
+    for i in range(len(ds)):
+        row = ds[i]
+        try:
+            row_tools = json.loads(row["tools"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+        queries.setdefault(row["query"])
+        for tool in row_tools:
+            tools.setdefault(tool.get("name", ""), tool)
+        if len(queries) >= num_queries:
+            break
+    return list(queries), xlam_tools_to_openai(list(tools.values()))

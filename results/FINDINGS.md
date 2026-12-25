@@ -239,7 +239,8 @@ lenient, standard checker mostly washes out: the base was already getting those 
 drops to **0.890** tool selection vs the base's **0.910**. We trained only on single-call xLAM, and it
 cost a little parallel-calling ability — the "traded generality for single-call sharpness" effect, made
 visible on a standard benchmark. It's small (not catastrophic forgetting), but it's a real, honest
-trade-off worth naming.
+trade-off worth naming. *(Update: this didn't hold up on 440 parallel questions. See the parallel retrain
+notes at the end.)*
 
 ## What this still doesn't prove
 
@@ -303,7 +304,7 @@ Full table in [`teacher_entropy.csv`](teacher_entropy.csv).
 | stop, or make another call | 0.001 | 0.005 | 0.999 |
 
 Stop-or-continue is less certain on parallel calls, but still under 1% of a coin flip. That supports the
-explanation for the KD tie, and suggests a parallel retrain won't change it.
+explanation for the KD tie, and suggests adding parallel data won't change it.
 
 ## A correction: my earlier TTFT numbers
 
@@ -318,4 +319,48 @@ tool tokens). So they are most likely warm-cache numbers. Cost and accuracy don'
 - **One run per cell**, on a T4, and all requests in a cell start together, which inflates p95 at high load.
 - **Certain isn't the same as correct.** I measured how confident the teacher is, not whether it agrees
   with the gold label. And xLAM is clean; messier requests could be less certain.
-- **The parallel retrain is still a prediction.** I haven't run it.
+- **The KD tie on parallel data is still a prediction.** The retrain below uses gold labels only.
+
+---
+
+# Parallel retrain notes — single vs single + parallel training data
+
+## What I was trying to find out
+
+The students only ever trained on single calls. Does putting parallel calls back in the training data
+fix parallel calling, and does it cost anything on single calls?
+
+Setup: the same 1.5B, recipe and 5,000 xLAM examples as gold SFT, but 2,500 single-call and 2,500
+parallel instead of all single. Scored on BFCL's `simple` and `multiple` (400 questions) and all four of its
+parallel sets (440, up from 200), with every model answering the same questions. Per-question results are
+in [`bfcl_items/`](bfcl_items).
+
+## What the numbers said
+
+| 1.5B model | single calls (400) | parallel calls (440) | parallel answers with too few calls |
+|---|---|---|---|
+| base (off-the-shelf) | 0.990 / 0.895 | 0.900 / 0.782 | 8.0% |
+| gold, single only | 0.990 / 0.900 | 0.893 / 0.782 | 9.6% |
+| **gold, single + parallel** | 0.990 / 0.910 | **0.948** / 0.800 | **3.6%** |
+
+*(tool / arg, same meaning as the BFCL notes.)*
+
+**1. Parallel data clearly improved tool selection.** Against the single-only student, the new one gets the right tools
+on 26 questions the other misses and loses 2 (exact McNemar p < 0.001; the gain is 5.5 points, 95% CI 3.2 to
+7.7). Against the base it's 27 to 6 (p < 0.001). Most of the gain is no longer stopping early.
+
+**2. Fully correct answers barely moved.** 0.782 to 0.800 is 27 questions gained and 19 lost (p = 0.30), so it
+could be noise.
+
+**3. It cost nothing measurable on single calls.** BFCL is level. My stricter xLAM test gives 0.995 / 0.780
+against 1.000 / 0.795 for single-only: 1 and 3 questions out of 200.
+
+**4. A correction: single-only training didn't clearly hurt parallel calls.** I had read 0.910 → 0.890 as mild
+narrowing. Those numbers reproduced exactly, but over all 440 questions the base wins 13 and the fine-tuned
+student wins 10 (p = 0.68). Single-only training didn't help parallel calls. I can't say it hurt them.
+
+## What this still doesn't prove
+
+- **One training run per recipe.** The p-values cover which questions were asked, not training randomness.
+- **Few real-world parallel questions.** Only 40 of the 440 come from BFCL's user-contributed live sets.
+- **Still one turn.** Nothing here tests a model that has to read a tool's result and call again.

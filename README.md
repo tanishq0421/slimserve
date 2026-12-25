@@ -85,8 +85,9 @@ Leaderboard** AST categories, scored by BFCL's own checker (vendored, so the eva
 Three things the standard benchmark showed: (1) **my xLAM metric was a conservative floor** — BFCL gives
 the *same* model ~0.88 arg vs my ~0.79, because its checker accepts valid value variations mine rejected;
 (2) a fine-tuned 1.5B is a **strong caller on the recognized methodology (~0.96 / 0.88)**, not just by my
-own metric; (3) single-call fine-tuning **mildly narrowed** the model — it's a touch *worse* than the base
-on parallel calls (0.890 vs 0.910), the honest generality-for-sharpness trade-off. Full breakdown in
+own metric; (3) single-call fine-tuning **didn't help parallel calls** (0.890 vs the base's 0.910, which
+shrinks to 3 questions out of 440 on a larger set). Retraining on 5,000 examples with half of them parallel
+did: tool accuracy over all 440 BFCL parallel questions rose **0.893 → 0.948**, with single calls unchanged. Full breakdown in
 [`results/FINDINGS.md`](results/FINDINGS.md) and [`results/bfcl.csv`](results/bfcl.csv).
 
 ## Models & reproduce

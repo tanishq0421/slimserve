@@ -57,10 +57,14 @@ Measured on Kaggle T4s, single GPU except the FP16 teacher; `$/1M` uses $0.20/hr
   labels → the teacher's output tokens (sequence KD) → the teacher's full distribution (logit KD), and
   all three landed at ~0.79 arg, level with the teacher: 1.5B **gold 0.795 / sequence 0.790 / logit 0.790**
   (0.5B gold/distill tied too). Tested, not assumed. The reason: "dark knowledge" only helps when the
-  teacher's distribution is *spread out*, but for single tool-call selection the teacher is **near one-hot**,
+  teacher's distribution is *spread out*, but for single tool-call selection the teacher is **near one-hot**
+  (measured: 99.98% on its top choice of tool, on average),
   so its softmax ≈ the gold label and there's nothing extra to transfer. Distillation earns its keep on
   high-entropy tasks or genuinely weak students — not a narrow, near-deterministic one. **Gold SFT is the
   right default here.**
+- **Prefix caching matters more than model size once tool lists get long.** With ~3,700 tokens of tool
+  definitions, the 1.5B's TTFT is **2.6 s uncached and 0.11 s cached**, and at 32 requests in flight the
+  cached INT4 7B out-serves the uncached 1.5B (103 vs 12 tok/s).
 
 Full write-up, including what these numbers *don't* prove, in
 [`results/FINDINGS.md`](results/FINDINGS.md).

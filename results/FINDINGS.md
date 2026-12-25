@@ -17,6 +17,9 @@ memory, and (the important one) whether the model stays accurate.
 | teacher_int8 | int8 | 1× T4 | 0.985 | 0.795 | 548 | 44 ms | 1522 ms | 13.4 GB | 0.101 |
 | teacher_int4_awq | int4 | 1× T4 | 0.990 | 0.780 | 577 | 37 ms | 1278 ms | 14.4 GB | 0.096 |
 
+*TTFT here is most likely a warm-prefix-cache number on short prompts, see the
+[follow-up notes](#follow-up-notes--tool-schema-length-load-and-teacher-certainty).*
+
 Two headlines:
 
 **1. Cost and hardware.** FP16 needs two T4s — 14 GB of weights won't fit on one 16 GB
@@ -185,7 +188,8 @@ For single tool-call selection the teacher is **nearly one-hot**: it's ~certain 
 `softmax(teacher)` is a spike ≈ the one-hot gold label. There's almost no distribution to transfer, so KD
 collapses to SFT. Distillation earns its keep on ambiguous, high-entropy targets (open-ended generation,
 noisy labels, a genuinely weak student) — not a narrow, near-deterministic task where a small student is
-already competent.
+already competent. (I measured this later, see the
+[follow-up notes](#follow-up-notes--tool-schema-length-load-and-teacher-certainty).)
 
 ## Bottom line (Phase 2)
 
@@ -254,3 +258,64 @@ external check *validates* two things I'd only claimed: my own metric was a cons
 base model was already good, so fine-tuning's real effect here is a **sharpen-single-calls, slightly-dull-
 parallel** trade rather than a broad capability gain. Honest, externally comparable, and more informative
 than a suspiciously clean self-made score.
+
+---
+
+# Follow-up notes — tool-schema length, load, and teacher certainty
+
+## What I was trying to find out
+
+Two questions from readers of the write-up. Does TTFT survive long tool definitions and many requests
+at once? And is the teacher less certain on parallel calls, where soft labels might finally carry signal?
+
+## What the numbers said
+
+**1. Long tool lists dominate, unless they're cached.** vLLM 0.28.0 on one T4, 32 output tokens per
+request, real xLAM tools. Every request in a cell shares one tool list but asks a different question.
+Full sweep in [`load_test.csv`](load_test.csv).
+
+| tool tokens | 1.5B TTFT, cache off / on | INT4 7B TTFT, cache off / on | 1.5B tok/s, off / on | INT4 7B tok/s, off / on |
+|---|---|---|---|---|
+| 227 | 70 / 37 ms | 236 / 59 ms | 424 / 826 | 122 / 372 |
+| 476 | 148 / 40 ms | 460 / 63 ms | 221 / 689 | 64 / 323 |
+| 980 | 324 / 57 ms | 1023 / 89 ms | 99 / 510 | 29 / 240 |
+| 1,902 | 856 / 62 ms | 2502 / 101 ms | 37 / 352 | 12 / 169 |
+| 3,700 | 2585 / 110 ms | 6884 / 183 ms | 12 / 211 | 4.5 / 103 |
+
+TTFT is the median with 1 request at a time; tok/s is with 32 in flight.
+
+- **Caching matters more than model size here.** From 476 tool tokens up, the cached 7B out-serves the
+  uncached 1.5B.
+- **The small model's advantage holds under load:** 2.1-2.2x the INT4 7B's throughput with the cache on,
+  2.7-3.5x with it off. The 2.5x cost figure sits inside that range.
+- **More concurrency doesn't help long uncached prompts.** At 3,700 tool tokens the 7B does 4.4 tok/s with
+  4 requests in flight and 4.5 with 32. Its KV cache never went above 51% full, so the limit was compute,
+  not memory.
+
+**2. The teacher is near one-hot on parallel calls too.** The same NF4 7B used for logit KD, scored on the
+gold answers of 300 single-call and 300 parallel-call examples. Entropy is in nats (a coin flip is 0.69).
+Full table in [`teacher_entropy.csv`](teacher_entropy.csv).
+
+| decision | entropy, single | entropy, parallel | mean top-1, parallel |
+|---|---|---|---|
+| which tool | 0.001 | 0.003 | 0.999 |
+| arguments | 0.021 | 0.015 | 0.994 |
+| stop, or make another call | 0.001 | 0.005 | 0.999 |
+
+Stop-or-continue is less certain on parallel calls, but still under 1% of a coin flip. That supports the
+explanation for the KD tie, and suggests a parallel retrain won't change it.
+
+## A correction: my earlier TTFT numbers
+
+The 23 / 37 / 55 ms figures came from 8 short prompts that had already been run, and vLLM caches prefixes
+by default. The 7B-to-1.5B ratio was 1.6x there; here it's 1.6x with the cache on and 3.4x with it off (227
+tool tokens). So they are most likely warm-cache numbers. Cost and accuracy don't use TTFT.
+
+## What this still doesn't prove
+
+- **Cache-on is the best case.** One tool list shared by every request. Tools that change per request
+  would land nearer cache-off.
+- **One run per cell**, on a T4, and all requests in a cell start together, which inflates p95 at high load.
+- **Certain isn't the same as correct.** I measured how confident the teacher is, not whether it agrees
+  with the gold label. And xLAM is clean; messier requests could be less certain.
+- **The parallel retrain is still a prediction.** I haven't run it.
